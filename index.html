@@ -1096,7 +1096,7 @@ function render() {
   var last = D.lastImport || '';
   $('t3').textContent = (last ? '导入 ' + last + ' · ' : '') + D.cust.length + ' 户客户';
   if (!D.cust.length && S.tab !== 'data') {
-    $('view').innerHTML = '<div class="card" style="margin-top:8px"><div style="font-size:16px;font-weight:600;margin-bottom:6px">还没有数据</div><div class="hint" style="margin:0 0 14px">把整理好的七类 Excel 导进来。支持：存款明细、代发客户、科技金融、普惠贷款、高风险、商机、逾期及不良。</div><button class="btn" data-act="go-data">去导入数据</button></div><div class="hint" style="padding:0 4px">数据只存在这台设备的浏览器里，不会上传。</div>';
+    $('view').innerHTML = '<div class="card" style="margin-top:8px"><div style="font-size:16px;font-weight:600;margin-bottom:6px">还没有数据</div><div class="hint" style="margin:0 0 14px">把整理好的八类 Excel 导进来。支持：存款明细、代发客户、科技金融、普惠贷款、高风险、商机、逾期及不良、产品覆盖度。</div><button class="btn" data-act="go-data">去导入数据</button></div><div class="hint" style="padding:0 4px">数据只存在这台设备的浏览器里，不会上传。</div>';
     return;
   }
   if (S.tab === 'home') $('view').innerHTML = viewHome();
@@ -1784,6 +1784,14 @@ function viewData() {
   h += kv('走访记录', (D.visits || []).length + ' 条');
   h += kv('备忘', Object.keys(D.memos || {}).length + ' 条');
   h += '</div>';
+  var techOld = (D.rec.tech || []).length > 0 && !(D.rec.tech || []).some(function (r) { return r.mLevel; });
+  var payOld = (D.rec.pay || []).length > 0 && !(D.rec.pay || []).some(function (r) { return r.monthCust > 0; });
+  if (techOld || payOld) {
+    h += '<div class="blk" style="border:1px solid #f0d5a8;background:#fffdf7"><h3><span>数据体检</span></h3>';
+    if (techOld) h += '<div class="hint" style="color:#854F0B;margin:0 0 6px">科技金融数据是旧版本，缺少「分行 M 等级」字段，重新导入科技表即可显示。</div>';
+    if (payOld) h += '<div class="hint" style="color:#854F0B;margin:0">代发数据是旧版本，缺少「本月代发客户数」字段，重新导入代发表即可显示。</div>';
+    h += '</div>';
+  }
   h += '<div class="blk"><h3><span>数据对比</span></h3><div class="hint" style="margin:0 0 10px">导入同类型的新数据时，会先把上一版存为历史版本，最多保留 3 个。</div>';
   ['tech', 'dep', 'loan', 'biz', 'risk', 'od', 'cov', 'pay'].forEach(function (t) {
     var idx = (D.snapIdx && D.snapIdx[t]) || [];
