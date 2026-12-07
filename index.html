@@ -916,7 +916,7 @@ var ADV_DIMS = [
   ['active', '活跃', [['', '不限'], ['yes', '活跃'], ['no', '不活跃']]],
   ['tech', '科技', [['', '不限'], ['open', '已开户'], ['nopen', '未开户'], ['valid', '资质有效'], ['invalid', '资质失效']]],
   ['mLv', 'M等级', [['', '不限'], ['m1to5', 'M1-M5'], ['m6to8', 'M6-M8'], ['m9to10', 'M9-M10'], ['none', '无等级']]],
-  ['risk', '普惠', [['', '不限'], ['biz', '有商机'], ['bizopen', '商机未领取'], ['loan', '有贷户'], ['bad', '分类异常'], ['risk', '高风险'], ['od', '逾期不良']]],
+  ['risk', '普惠', [['', '不限'], ['biz', '有商机'], ['bizopen', '商机未领取'], ['loan', '有贷款记录'], ['bad', '分类异常'], ['risk', '高风险'], ['od', '逾期不良']]],
   ['loanBal', '贷户', [['', '不限'], ['yes', '有贷户'], ['no', '无贷户']]],
   ['credit', '授信', [['', '不限'], ['yes', '有授信'], ['no', '无授信']]],
   ['scale', '规模', [['', '不限'], ['large', '大型'], ['medium', '中型'], ['small', '小型及微型'], ['solo', '个体户']]],
@@ -967,12 +967,17 @@ function custDep(c) {
 }
 function isActive(c) {
   var dep = custDep(c);
-  var pay = sum(recOf(c, 'pay'), function (r) { return r.amt; });
+  var pay = sum(recOf(c, 'pay').filter(function (r) { return inScope(r.branch, S.scope); }), function (r) { return r.amt; });
   return dep.bal > 0 || dep.avg > 0 || dep.settle > 0 || pay > 0;
+}
+function techOf(c) {
+  return recOf(c, 'tech').filter(function (r) {
+    return inScope(r.openBranch || r.credBranch, S.scope);
+  })[0];
 }
 function scaleOf(c) {
   if (custType(c) === 'solo') return 'solo';
-  var t = recOf(c, 'tech')[0];
+  var t = techOf(c);
   if (!t) return '';
   var s = t.scale || '';
   if (s.indexOf('大型') >= 0) return 'large';
@@ -996,9 +1001,9 @@ function matchCust(c) {
     if (a.active === 'yes' && !act) return false;
     if (a.active === 'no' && act) return false;
   }
-  var tech = recOf(c, 'tech')[0];
+  var tech = techOf(c);
   if (a.tech) {
-    if (a.tech === 'open' && !(tech && tech.openBranch)) return false;
+    if (a.tech === 'open' && !(tech && tech.valid && tech.openBranch)) return false;
     if (a.tech === 'nopen' && !(tech && !tech.openBranch)) return false;
     if (a.tech === 'valid' && !(tech && tech.valid && tech.tags.length)) return false;
     if (a.tech === 'invalid' && !(tech && !tech.valid)) return false;
@@ -1042,7 +1047,7 @@ function matchCust(c) {
   if (a.credit) {
     var hasCredit = ls.some(function (r) { return r.amt > 0; });
     if (!hasCredit) {
-      var t3 = recOf(c, 'tech')[0];
+      var t3 = techOf(c);
       hasCredit = !!(t3 && t3.creditAmt > 0);
     }
     if (a.credit === 'yes' && !hasCredit) return false;
