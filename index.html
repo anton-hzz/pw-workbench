@@ -1346,7 +1346,9 @@ function viewCustomer() {
     h += kv('比年初', (diff > 0 ? '+' : '') + fmtY(diff), diff < 0 ? 'style="color:#A32D2D"' : (diff > 0 ? 'style="color:#3B6D11"' : ''));
     h += '<div style="margin-top:8px">';
     dep.slice(0, 12).forEach(function (r) {
-      h += '<div class="acct"><div class="a1"><span class="cp" data-copy="' + esc(r.acct) + '" style="font-family:ui-monospace,monospace;font-size:11.5px">' + esc(r.acct) + '</span><span style="white-space:nowrap">' + fmtY(r.bal) + '</span></div><div class="a2">' + esc(r.ccy) + ' · ' + esc(r.accNature || r.accType) + (r.ctrl && r.ctrl !== '正常' ? ' · ' + esc(r.ctrl) : '') + ' · 日均 ' + fmtY(r.avgY) + ' · 结算 ' + fmtY(r.settle) + '</div></div>';
+      h += '<div class="acct"><div class="a1"><span class="cp" data-copy="' + esc(r.acct) + '" style="font-family:ui-monospace,monospace;font-size:11.5px">' + esc(r.acct) + '</span><span style="white-space:nowrap">' + fmtY(r.bal) + '</span></div>';
+      h += '<div class="a2" style="color:#5b6270">' + esc(shortName(r.branch) || '—') + '</div>';
+      h += '<div class="a2">' + esc(r.ccy) + ' · ' + esc(r.accNature || r.accType) + (r.ctrl && r.ctrl !== '正常' ? ' · ' + esc(r.ctrl) : '') + ' · 日均 ' + fmtY(r.avgY) + ' · 结算 ' + fmtY(r.settle) + '</div></div>';
     });
     if (dep.length > 12) h += '<div class="hint">另有 ' + (dep.length - 12) + ' 个账户未显示</div>';
     h += '</div></div>';
