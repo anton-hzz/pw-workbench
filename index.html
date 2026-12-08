@@ -1298,7 +1298,7 @@ function render() {
   Array.prototype.forEach.call(document.querySelectorAll('.sbtn'), function (el) {
     el.classList.toggle('on', el.dataset.scope === S.scope);
   });
-  var titles = { home: '工作台', customers: (S.grpView ? '重点客群' : (S.custKey ? '客户详情' : '客户')), biz: (S.bizId ? '商机详情' : '商机'), data: (S.cmpType ? '数据对比' : '数据') };
+  var titles = { home: '建行员工-集团董事局专用版', customers: (S.grpView ? '重点客群' : (S.custKey ? '客户详情' : '客户')), biz: (S.bizId ? '商机详情' : '商机'), data: (S.cmpType ? '数据对比' : '数据') };
   var sb = document.querySelector('.scopebar');
   if (sb) sb.style.display = S.cmpType ? 'none' : 'flex';
   if (S.advOpen && S.tab === 'customers' && !S.custKey) setTimeout(fillAdvCounts, 50);
@@ -1428,7 +1428,7 @@ function matchKw(c, q) {
 function viewGroups() {
   var g = groupStats();
   var h = '<div class="back" data-act="backgrp">‹ 返回首页</div>';
-  h += '<div style="font-size:16px;font-weight:600">重点客群</div>';
+  h += '<div style="display:flex;align-items:baseline;gap:8px"><div style="font-size:16px;font-weight:600">重点客群</div><div style="font-size:11.5px;color:#8a8f99">数据源 ' + esc(D.dates.grp ? D.dates.grp : '未标注日期') + '</div></div>';
   h += '<div class="hint" style="margin:4px 0 12px">' + g.count + ' 个客群 · ' + g.custN + ' 户（去重）· 时点 ' + fmtY(g.bal) + ' · 日均 ' + fmtY(g.avg) + '</div>';
   if (!g.count) return h + '<div class="empty">还没有导入重点客群数据</div>';
   g.groups.forEach(function (x) {
