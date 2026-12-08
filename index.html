@@ -919,7 +919,7 @@ var ADV_DIMS = [
   ['risk', '普惠', [['', '不限'], ['biz', '有商机'], ['bizopen', '商机未领取'], ['loan', '有贷款记录'], ['bad', '分类异常'], ['risk', '高风险'], ['od', '逾期不良']]],
   ['loanBal', '贷户', [['', '不限'], ['yes', '有贷户'], ['no', '无贷户']]],
   ['credit', '授信', [['', '不限'], ['yes', '有授信'], ['no', '无授信']]],
-  ['scale', '规模', [['', '不限'], ['large', '大型'], ['medium', '中型'], ['small', '小型及微型'], ['solo', '个体户']]],
+  ['scale', '规模', [['', '不限'], ['large', '大型'], ['medium', '中型'], ['small', '小型及微型'], ['solo', '个体户'], ['none', '未标注']]],
   ['type', '类型', [['', '不限'], ['corp', '对公'], ['solo', '个体'], ['farmer', '农户']]],
   ['org', '机构', [['', '不限'], ['横琴', '横琴'], ['分行本部', '分行本部'], ['前山', '前山'], ['南湾', '南湾'], ['富华', '富华'], ['拱北', '拱北'], ['斗门', '斗门'], ['柠溪', '柠溪'], ['海滨', '海滨'], ['金湾', '金湾'], ['香洲', '香洲'], ['凤海', '凤海'], ['高新', '高新']]],
   ['due', '到期', [['', '不限'], ['d30', '30 天内'], ['d90', '90 天内'], ['over', '已过期']]]
@@ -931,6 +931,49 @@ function bandOf(v) {
   if (w < 1000) return '500to1000';
   if (w < 5000) return '1000to5000';
   return 'gt5000';
+}
+var _advCountCache = {};
+function advCounts() {
+  var base = D.cust.filter(scopeCust);
+  var out = {};
+  var saved = {};
+  ADV_DIMS.forEach(function (d) { saved[d[0]] = S.adv[d[0]]; });
+  ADV_DIMS.forEach(function (d) {
+    var k = d[0], multi = !!d[3];
+    out[k] = {};
+    d[2].forEach(function (o) {
+      S.adv[k] = multi ? (o[0] ? [o[0]] : []) : o[0];
+      var n = 0;
+      for (var i = 0; i < base.length; i++) { if (matchCust(base[i])) n++; }
+      out[k][o[0]] = n;
+    });
+    S.adv[k] = saved[k];
+  });
+  return out;
+}
+function fillAdvCounts() {
+  if (!S.advOpen) return;
+  var key = JSON.stringify(S.adv) + '|' + S.scope;
+  var counts = _advCountCache[key];
+  if (!counts) {
+    counts = advCounts();
+    _advCountCache = {};
+    _advCountCache[key] = counts;
+  }
+  var els = document.querySelectorAll('.chip[data-k][data-v]');
+  Array.prototype.forEach.call(els, function (el) {
+    var k = el.getAttribute('data-k'), v = el.getAttribute('data-v');
+    var n = counts[k] ? counts[k][v] : undefined;
+    if (n === undefined) return;
+    var span = el.querySelector('.cnt');
+    if (!span) {
+      span = document.createElement('span');
+      span.className = 'cnt';
+      span.style.cssText = 'opacity:.5;font-size:10px;margin-left:3px';
+      el.appendChild(span);
+    }
+    span.textContent = n;
+  });
 }
 function advCount() {
   var n = 0;
@@ -1037,7 +1080,11 @@ function matchCust(c) {
     if (a.risk === 'risk' && !rs.length) return false;
     if (a.risk === 'od' && !os.length) return false;
   }
-  if (a.scale && scaleOf(c) !== a.scale) return false;
+  if (a.scale) {
+    var sc2 = scaleOf(c);
+    if (a.scale === 'none') { if (sc2) return false; }
+    else if (sc2 !== a.scale) return false;
+  }
   if (a.type && custType(c) !== a.type) return false;
   if (a.loanBal) {
     var hasLoanBal = ls.some(function (r) { return r.bal > 0; });
@@ -1097,6 +1144,7 @@ function render() {
   var titles = { home: '工作台', customers: (S.custKey ? '客户详情' : '客户'), biz: (S.bizId ? '商机详情' : '商机'), data: (S.cmpType ? '数据对比' : '数据') };
   var sb = document.querySelector('.scopebar');
   if (sb) sb.style.display = S.cmpType ? 'none' : 'flex';
+  if (S.advOpen && S.tab === 'customers' && !S.custKey) setTimeout(fillAdvCounts, 50);
   $('t2').textContent = titles[S.tab] || '工作台';
   var last = D.lastImport || '';
   $('t3').textContent = (last ? '导入 ' + last + ' · ' : '') + D.cust.length + ' 户客户';
