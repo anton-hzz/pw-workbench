@@ -911,7 +911,7 @@ function stats() {
 
 /* ---------- 客户列表筛选 ---------- */
 var ADV_DIMS = [
-  ['biz', '业务', [['', '不限'], ['t', '时点'], ['a', '日均'], ['s', '结算']], true],
+  ['biz', '业务', [['', '不限'], ['t', '时点'], ['a', '日均'], ['p', '代发'], ['s', '结算']], true],
   ['amount', '金额', [['', '不限'], ['lt1', '1 万以下'], ['1to500', '1–500 万'], ['500to1000', '500–1000 万'], ['1000to5000', '1000–5000 万'], ['gt5000', '5000 万以上']]],
   ['active', '活跃', [['', '不限'], ['yes', '活跃'], ['no', '不活跃']]],
   ['tech', '科技', [['', '不限'], ['open', '已开户'], ['nopen', '未开户'], ['valid', '资质有效'], ['invalid', '资质失效']]],
@@ -1034,8 +1034,19 @@ function matchCust(c) {
   var bz = a.biz || [];
   if (bz.length) {
     var vals = { t: dep.bal, a: dep.avg, s: dep.settle };
-    if (!bz.some(function (t) { return (vals[t] || 0) > 0; })) return false;
-    if (a.amount && !bz.some(function (t) { return bandOf(vals[t] || 0) === a.amount; })) return false;
+    var payAmt = sum(recOf(c, 'pay').filter(function (r) { return inScope(r.branch, S.scope); }), function (r) { return r.amt; });
+    var hitAny = bz.some(function (t) {
+      if (t === 'p') return payAmt > 0;
+      return (vals[t] || 0) > 0;
+    });
+    if (!hitAny) return false;
+    if (a.amount) {
+      var hitBand = bz.some(function (t) {
+        if (t === 'p') return bandOf(payAmt) === a.amount;
+        return bandOf(vals[t] || 0) === a.amount;
+      });
+      if (!hitBand) return false;
+    }
   } else if (a.amount) {
     if (![dep.bal, dep.avg, dep.settle].some(function (v) { return bandOf(v || 0) === a.amount; })) return false;
   }
