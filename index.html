@@ -142,7 +142,7 @@ var HQ = ['横琴分行营业部', '横琴分行营业室', '横琴分营', '建
 var TMH = ['横琴天沐河支行', '横琴金融街支行'];
 var DAY = 86400000;
 var DB_NAME = 'pw_workbench';
-var DB_VER = 6;
+var DB_VER = 7;
 
 var S = {
   scope: 'hq',
@@ -159,6 +159,9 @@ var S = {
   bizOrg: '',
   bizId: '',
   bizFrom: 'list',
+  grpView: false,
+  starOnly: false,
+  grpFilter: '',
   pickerType: '',
   pickerKw: '',
   cmpType: '',
@@ -172,7 +175,7 @@ var S = {
 
 var D = {
   cust: [], custMap: {},
-  rec: { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [] },
+  rec: { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [], grp: [] },
   byCust: {},
   dates: {},
   py: {},
@@ -354,6 +357,7 @@ function openDB() {
       if (!d.objectStoreNames.contains('actions')) d.createObjectStore('actions', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('memos')) d.createObjectStore('memos', { keyPath: 'key' });
       if (!d.objectStoreNames.contains('snaps')) d.createObjectStore('snaps', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('stars')) d.createObjectStore('stars', { keyPath: 'key' });
     };
     req.onsuccess = function (e) { D.db = e.target.result; res(D.db); };
     req.onerror = function (e) { rej(e); };
@@ -639,6 +643,20 @@ function parseCov(rows) {
   });
   return out;
 }
+function parseGroups(rows) {
+  var out = [];
+  rows.forEach(function (r, i) {
+    var g = clean(pick(r, ['客群名称']));
+    var cid = idv(pick(r, ['客户编号']));
+    var name = clean(pick(r, ['客户名称']));
+    if (!g && !cid && !name) return;
+    out.push({
+      id: 'grp:' + (cid || i) + ':' + g,
+      type: 'grp', custId: cid, name: name, group: g
+    });
+  });
+  return out;
+}
 function parseOverdue(rows) {
   var out = [];
   rows.forEach(function (r) {
@@ -665,6 +683,7 @@ function parseOverdue(rows) {
 /* ---------- 导入 ---------- */
 function detectSheet(fname, sheet, headers) {
   var f = String(fname || '');
+  if (f.indexOf('重点客群') >= 0) return 'grp';
   if (f.indexOf('对公结算') >= 0) return 'cov';
   if (f.indexOf('存款明细') >= 0) return sheet === '客户明细' ? 'dep' : null;
   if (f.indexOf('代发客户') >= 0) return 'pay';
@@ -711,6 +730,7 @@ function readFiles(files) {
           else if (t === 'biz') recs = parseBiz(rows);
           else if (t === 'od') recs = parseOverdue(rows);
           else if (t === 'cov') recs = parseCov(rows);
+          else if (t === 'grp') recs = parseGroups(rows);
           else if (t.indexOf('loan:') === 0) recs = parseLoans(rows, t.split(':')[1]);
           if (!recs.length) continue;
           var dt = fileDate(f.name);
@@ -760,7 +780,7 @@ function buildAll(recs) {
   }
   var byCust = {};
   function slot(k) {
-    if (!byCust[k]) byCust[k] = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [] };
+    if (!byCust[k]) byCust[k] = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [], grp: [] };
     return byCust[k];
   }
   var acctMap = {}, pays = [];
@@ -827,15 +847,18 @@ async function loadAll() {
   D.cust = cust;
   D.custMap = {};
   cust.forEach(function (c) { D.custMap[c.key] = c; });
-  D.rec = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [] };
+  D.rec = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [], grp: [] };
   D.byCust = {};
   recs.forEach(function (r) {
     if (!D.rec[r.type]) D.rec[r.type] = [];
     D.rec[r.type].push(r);
-    if (!D.byCust[r.key]) D.byCust[r.key] = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [] };
+    if (!D.byCust[r.key]) D.byCust[r.key] = { dep: [], pay: [], tech: [], loan: [], risk: [], biz: [], od: [], cov: [], grp: [] };
     D.byCust[r.key][r.type].push(r);
   });
   D.visits = visits;
+  var stars = await all('stars');
+  D.stars = {};
+  (stars || []).forEach(function (x) { D.stars[x.key] = x.at || 1; });
   D.memos = {};
   (memos || []).forEach(function (m) { D.memos[m.key] = m.text || ''; });
   D.acts = acts || [];
@@ -1008,6 +1031,55 @@ function custType(c) {
   if (t === 'farmer') return 'farmer';
   return 'corp';
 }
+function custDepAll(c) {
+  var d = recOf(c, 'dep');
+  return {
+    bal: sum(d, function (r) { return r.bal; }),
+    avg: sum(d, function (r) { return r.avgY; }),
+    lastYear: sum(d, function (r) { return r.lastYear; })
+  };
+}
+function starStats() {
+  var list = Object.keys(D.stars || {}).map(function (k) { return D.custMap[k]; }).filter(Boolean);
+  var bal = 0, loanN = 0, payN = 0;
+  list.forEach(function (c) {
+    bal += custDepAll(c).bal;
+    if (recOf(c, 'loan').some(function (r) { return r.bal > 0; })) loanN++;
+    if (recOf(c, 'pay').some(function (r) { return r.amt > 0; })) payN++;
+  });
+  return { n: list.length, bal: bal, loanN: loanN, payN: payN, list: list };
+}
+function groupStats() {
+  var map = {};
+  (D.rec.grp || []).forEach(function (r) {
+    if (!r.group) return;
+    if (!map[r.group]) map[r.group] = { name: r.group, keys: {} };
+    map[r.group].keys[r.key] = 1;
+  });
+  var names = Object.keys(map).sort(function (a, b) { return Object.keys(map[b].keys).length - Object.keys(map[a].keys).length; });
+  var allKeys = {};
+  var rows = names.map(function (g) {
+    var keys = Object.keys(map[g].keys);
+    keys.forEach(function (k) { allKeys[k] = 1; });
+    var bal = 0, avg = 0, ly = 0;
+    keys.forEach(function (k) {
+      var c = D.custMap[k];
+      if (!c) return;
+      var d = custDepAll(c);
+      bal += d.bal; avg += d.avg; ly += d.lastYear;
+    });
+    return { name: g, n: keys.length, keys: keys, bal: bal, avg: avg, diff: bal - ly };
+  });
+  var tKeys = Object.keys(allKeys);
+  var tBal = 0, tAvg = 0, tLy = 0;
+  tKeys.forEach(function (k) {
+    var c = D.custMap[k];
+    if (!c) return;
+    var d = custDepAll(c);
+    tBal += d.bal; tAvg += d.avg; tLy += d.lastYear;
+  });
+  return { groups: rows, count: rows.length, custN: tKeys.length, bal: tBal, avg: tAvg, diff: tBal - tLy };
+}
 function custDep(c) {
   var d = recOf(c, 'dep').filter(function (r) { return inScope(r.branch, S.scope); });
   return { bal: sum(d, function (r) { return r.bal; }), avg: sum(d, function (r) { return r.avgY; }), settle: sum(d, function (r) { return r.settle; }), lastYear: sum(d, function (r) { return r.lastYear; }), list: d };
@@ -1156,7 +1228,7 @@ function render() {
   Array.prototype.forEach.call(document.querySelectorAll('.sbtn'), function (el) {
     el.classList.toggle('on', el.dataset.scope === S.scope);
   });
-  var titles = { home: '工作台', customers: (S.custKey ? '客户详情' : '客户'), biz: (S.bizId ? '商机详情' : '商机'), data: (S.cmpType ? '数据对比' : '数据') };
+  var titles = { home: '工作台', customers: (S.grpView ? '重点客群' : (S.custKey ? '客户详情' : '客户')), biz: (S.bizId ? '商机详情' : '商机'), data: (S.cmpType ? '数据对比' : '数据') };
   var sb = document.querySelector('.scopebar');
   if (sb) sb.style.display = S.cmpType ? 'none' : 'flex';
   if (S.advOpen && S.tab === 'customers' && !S.custKey) setTimeout(fillAdvCounts, 50);
@@ -1168,7 +1240,7 @@ function render() {
     return;
   }
   if (S.tab === 'home') $('view').innerHTML = viewHome();
-  else if (S.tab === 'customers') $('view').innerHTML = S.custKey ? viewCustomer() : viewCustomers();
+  else if (S.tab === 'customers') $('view').innerHTML = S.grpView ? viewGroups() : (S.custKey ? viewCustomer() : viewCustomers());
   else if (S.tab === 'biz') $('view').innerHTML = S.bizId ? viewBizDetail() : viewBiz();
   else $('view').innerHTML = S.cmpType ? viewCompare() : viewData();
 }
@@ -1187,6 +1259,10 @@ function viewHome() {
   var othList = near.filter(function (r) { return String(r.product || '').indexOf('保理') < 0; });
 
   var h = '<div class="grid6">';
+  var st = starStats();
+  var gs = groupStats();
+  h += '<div class="kpi" style="background:#FDF2F8" data-act="kpi" data-v="star"><div class="lb" style="color:#9D174D">星标客户</div><div class="vv" style="color:#500724">' + st.n + '<span> 户</span></div><div class="sub" style="color:#9D174D">时点 ' + fmtY(st.bal) + ' · 有贷 ' + st.loanN + '</div><div class="sub" style="color:#9D174D">代发 ' + st.payN + ' 户</div></div>';
+  h += '<div class="kpi" style="background:#EEF2FF" data-act="kpi" data-v="grp"><div class="lb" style="color:#3730A3">重点客群</div><div class="vv" style="color:#1E1B4B">' + gs.count + '<span> 个</span></div><div class="sub" style="color:#3730A3">时点 ' + fmtY(gs.bal) + ' · 日均 ' + fmtY(gs.avg) + '</div><div class="sub" style="color:' + (gs.diff < 0 ? '#A32D2D' : '#3730A3') + '">比年初 ' + (gs.diff >= 0 ? '+' : '') + fmtY(gs.diff) + '</div></div>';
   h += '<div class="kpi" style="background:#EAF3DE" data-act="kpi" data-v="tech"><div class="lb" style="color:#3B6D11">科技企业客群</div><div class="vv" style="color:#173404">' + s.techOpen.length + '<span> 户</span></div><div class="sub" style="color:#3B6D11">已开户 · 名单 ' + s.tech.length + ' 户</div></div>';
   h += '<div class="kpi" style="background:#E6F1FB" data-act="kpi" data-v="dep"><div class="lb" style="color:#185FA5">存款时点比年初</div><div class="vv" style="color:' + (depDiff < 0 ? '#A32D2D' : '#042C53') + '">' + (depDiff >= 0 ? '+' : '') + fmtY(depDiff) + '</div><div class="sub" style="color:#185FA5">时点 ' + fmtY(s.balNow) + '</div></div>';
   h += '<div class="kpi" style="background:#E6F1FB" data-act="kpi" data-v="biz"><div class="lb" style="color:#185FA5">商机客群</div><div class="vv" style="color:#042C53">' + s.bizOpen.length + '<span> 条</span></div><div class="sub" style="color:#185FA5">未领取 · 五星 ' + s.biz.filter(function (r) { return r.priority === '五星'; }).length + '</div></div>';
@@ -1259,8 +1335,26 @@ function matchKw(c, q) {
   return false;
 }
 
+function viewGroups() {
+  var g = groupStats();
+  var h = '<div class="back" data-act="backgrp">‹ 返回首页</div>';
+  h += '<div style="font-size:16px;font-weight:600">重点客群</div>';
+  h += '<div class="hint" style="margin:4px 0 12px">' + g.count + ' 个客群 · ' + g.custN + ' 户（去重）· 时点 ' + fmtY(g.bal) + ' · 日均 ' + fmtY(g.avg) + '</div>';
+  if (!g.count) return h + '<div class="empty">还没有导入重点客群数据</div>';
+  g.groups.forEach(function (x) {
+    h += '<div class="blk" style="margin-top:8px"><h3><span>' + esc(x.name) + '</span><span class="dt">' + x.n + ' 户</span></h3>';
+    h += kv('存款时点', fmtY(x.bal));
+    h += kv('日均余额', fmtY(x.avg));
+    h += kv('比年初', (x.diff >= 0 ? '+' : '') + fmtY(x.diff), x.diff < 0 ? 'style="color:#A32D2D"' : '');
+    h += '<button class="btn ghost sm" style="margin-top:8px" data-act="grpcust" data-g="' + esc(x.name) + '">查看客户名单</button>';
+    h += '</div>';
+  });
+  return h;
+}
 function viewCustomers() {
   var list = D.cust.filter(scopeCust);
+  if (S.starOnly) list = list.filter(function (c) { return D.stars && D.stars[c.key]; });
+  if (S.grpFilter) list = list.filter(function (c) { return recOf(c, 'grp').some(function (r) { return r.group === S.grpFilter; }); });
   if (advCount()) list = list.filter(matchCust);
   if (S.kw) list = list.filter(function (c) { return matchKw(c, S.kw); });
   if (S.sort === 'dep') {
@@ -1278,6 +1372,8 @@ function viewCustomers() {
   }
 
   var h = '<div style="display:flex;gap:8px"><input class="search" id="kw" placeholder="客编 / 名称 / 拼音 / 账号" value="' + esc(S.kwInput) + '" enterkeyhint="search"><button class="btn-inline" data-act="dosearch">搜索</button></div>';
+  if (S.starOnly) h += '<div class="chips" style="margin:2px 0 0"><div class="chip on" data-act="clrfilter">仅看星标 ×</div></div>';
+  if (S.grpFilter) h += '<div class="chips" style="margin:2px 0 0"><div class="chip on" data-act="clrfilter">客群：' + esc(S.grpFilter) + ' ×</div></div>';
   h += '<div style="display:flex;gap:8px;margin:9px 0 10px">';
   h += '<div class="chip" data-act="advtoggle" style="flex:1;text-align:center;padding:8px 0">' + (S.advOpen ? '收起筛选' : '组合筛选 ▾') + '</div>';
   if (advCount()) h += '<div class="chip on" data-act="advreset" style="padding:8px 12px">清空 ' + advCount() + ' 项</div>';
@@ -1377,6 +1473,12 @@ function viewCustomer() {
   });
   if (rs.length) h += '<span class="tag o" style="margin:0;padding:3px 9px;font-size:11px">高风险</span>';
   if (os.length) h += '<span class="tag r" style="margin:0;padding:3px 9px;font-size:11px">逾期不良</span>';
+  h += '</div>';
+
+  var starred = !!(D.stars && D.stars[c.key]);
+  h += '<div style="display:flex;gap:8px;margin:0 0 10px">';
+  h += '<button class="btn-inline" data-act="starc" data-k="' + esc(c.key) + '" style="flex:1;padding:8px 0' + (starred ? ';opacity:.45' : '') + '">' + (starred ? '已星标' : '加为星标') + '</button>';
+  h += '<button class="btn-inline" data-act="unstarc" data-k="' + esc(c.key) + '" style="flex:1;padding:8px 0' + (starred ? '' : ';opacity:.45') + '">移除星标</button>';
   h += '</div>';
 
   h += '<div class="nums">';
@@ -1844,7 +1946,7 @@ function viewData() {
     });
     h += '<button class="btn" style="margin-top:6px" data-act="commit">确认导入</button><button class="btn ghost sm" style="margin-top:8px" data-act="cancel">取消</button></div>';
   }
-  var names = { dep: '存款账户', pay: '代发', tech: '科技金融', loan: '普惠贷款', risk: '高风险', biz: '商机', od: '逾期不良', cov: '产品覆盖' };
+  var names = { dep: '存款账户', pay: '代发', tech: '科技金融', loan: '普惠贷款', risk: '高风险', biz: '商机', od: '逾期不良', cov: '产品覆盖', grp: '重点客群' };
   h += '<div class="blk"><h3><span>当前数据</span></h3>';
   h += kv('客户总数', D.cust.length + ' 户');
   Object.keys(names).forEach(function (t) {
@@ -1881,7 +1983,7 @@ function viewData() {
   return h;
 }
 function typeName(t) {
-  return { dep: '存款账户', pay: '代发', tech: '科技金融', 'loan:corp': '对公贷款', 'loan:solo': '个体贷款', 'loan:farmer': '裕农贷款', risk: '高风险', biz: '商机', od: '逾期不良', cov: '产品覆盖' }[t] || t;
+  return { dep: '存款账户', pay: '代发', tech: '科技金融', 'loan:corp': '对公贷款', 'loan:solo': '个体贷款', 'loan:farmer': '裕农贷款', risk: '高风险', biz: '商机', od: '逾期不良', cov: '产品覆盖', grp: '重点客群' }[t] || t;
 }
 
 /* ---------- 提交导入 ---------- */
@@ -2035,6 +2137,20 @@ function renderPicker() {
   h += '<div id="pklist" style="margin-top:10px;max-height:58vh;overflow:auto">' + pickerListHtml() + '</div>';
   h += '<button class="btn ghost sm" style="margin-top:10px" data-act="close-sheet">关闭</button>';
   $('sheet').innerHTML = h;
+}
+
+async function setStar(key, on) {
+  if (!key) return;
+  await new Promise(function (res) {
+    var t = D.db.transaction('stars', 'readwrite');
+    if (on) t.objectStore('stars').put({ key: key, at: Date.now() });
+    else t.objectStore('stars').delete(key);
+    t.oncomplete = res;
+  });
+  D.stars = D.stars || {};
+  if (on) D.stars[key] = Date.now(); else delete D.stars[key];
+  render();
+  toast(on ? '已加为星标' : '已移除星标');
 }
 
 /* ---------- 备忘 ---------- */
@@ -2209,6 +2325,8 @@ document.getElementById('view').addEventListener('click', function (e) {
     S.bizFrom = (S.tab === 'customers') ? 'cust' : 'list';
     S.tab = 'biz'; S.bizId = el.dataset.id; render(); window.scrollTo(0, 0); return;
   }
+  if (act === 'backgrp') { S.grpView = false; setTab('home'); return; }
+  if (act === 'grpcust') { S.grpView = false; S.starOnly = false; S.grpFilter = el.dataset.g; S.tab = 'customers'; S.custKey = null; render(); window.scrollTo(0, 0); return; }
   if (act === 'backbiz') {
     if (S.bizFrom === 'cust') { S.tab = 'customers'; S.bizId = ''; }
     else S.bizId = '';
@@ -2222,6 +2340,13 @@ document.getElementById('view').addEventListener('click', function (e) {
   if (act === 'kpi') {
     var v = el.dataset.v;
     if (v === 'biz') { setTab('biz'); return; }
+    if (v === 'grp') {
+      S.tab = 'customers'; S.custKey = null; S.grpView = true; S.starOnly = false; S.grpFilter = '';
+      render(); window.scrollTo(0, 0); return;
+    }
+    S.grpView = false;
+    S.starOnly = (v === 'star');
+    S.grpFilter = '';
     S.tab = 'customers'; S.custKey = null; S.kw = ''; S.kwInput = ''; S.sort = '';
     S.adv = { biz: [], amount: '', active: '', tech: '', techAddr: '', techAddrInput: '', mLv: '', risk: '', loanBal: '', credit: '', scale: '', type: '', due: '' };
     if (v === 'tech') S.adv.tech = 'open';
@@ -2241,6 +2366,9 @@ document.getElementById('view').addEventListener('click', function (e) {
   }
   if (act === 'add-visit') { openVisitSheet(); return; }
   if (act === 'editmemo') { openMemoSheet(); return; }
+  if (act === 'clrfilter') { S.starOnly = false; S.grpFilter = ''; render(); return; }
+  if (act === 'starc') { setStar(el.dataset.k, true); return; }
+  if (act === 'unstarc') { setStar(el.dataset.k, false); return; }
   if (act === 'pick') { $('file').click(); return; }
   if (act === 'cancel') { S.parsed = null; render(); return; }
   if (act === 'commit') { commit(); return; }
