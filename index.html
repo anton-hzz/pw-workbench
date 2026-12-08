@@ -435,10 +435,14 @@ function colLike(headers, re) {
 }
 function fileDate(fname) {
   var m = String(fname || '').match(/(20\d{2})(\d{2})(\d{2})/);
-  if (m) return (+m[2]) + '-' + m[3];
-  var m2 = String(fname || '').match(/(\d{4})[-.](\d{1,2})[-.](\d{1,2})/);
-  if (m2) return ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[3]).slice(-2);
+  if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  var m2 = String(fname || '').match(/(20\d{2})[-.](\d{1,2})[-.](\d{1,2})/);
+  if (m2) return m2[1] + '-' + ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[3]).slice(-2);
   return '';
+}
+function dShort(d) {
+  d = String(d || '');
+  return d.length >= 10 ? d.slice(5) : d;
 }
 function parseDeposit(rows) {
   var out = [];
@@ -1140,7 +1144,7 @@ function kv(k, v, cls) {
 }
 function dtTag(t) {
   var d = D.dates[t];
-  return d ? '<span class="dt">' + d + '</span>' : '';
+  return d ? '<span class="dt">' + dShort(d) + '</span>' : '';
 }
 function setTab(t) {
   S.tab = t; S.custKey = null; S.bizId = ''; render(); window.scrollTo(0, 0);
@@ -1744,7 +1748,7 @@ async function openCompare(type) {
 }
 function verLabel(id) {
   for (var i = 0; i < S.cmpVers.length; i++) {
-    if (S.cmpVers[i].id === id) return S.cmpVers[i].date;
+    if (S.cmpVers[i].id === id) return dShort(S.cmpVers[i].date);
   }
   return id;
 }
@@ -1821,7 +1825,7 @@ function openVerPicker(side) {
   S.pickerType = '';
   var h = '<h3>选择' + (side === 'a' ? '基准版本' : '对比版本') + '</h3>';
   S.cmpVers.forEach(function (v) {
-    h += '<div class="item" data-act="pickver" data-v="' + esc(v.id) + '"><div class="nm">' + esc(v.date) + '</div><div class="rt" style="font-size:12px;color:#9aa0a8">' + v.n + ' 条</div></div>';
+    h += '<div class="item" data-act="pickver" data-v="' + esc(v.id) + '"><div class="nm">' + esc(dShort(v.date)) + '</div><div class="rt" style="font-size:12px;color:#9aa0a8">' + v.n + ' 条</div></div>';
   });
   h += '<button class="btn ghost sm" style="margin-top:10px" data-act="close-sheet">关闭</button>';
   $('sheet').innerHTML = h;
@@ -1883,12 +1887,30 @@ function typeName(t) {
 /* ---------- 提交导入 ---------- */
 async function commit() {
   if (!S.parsed || !S.parsed.length) return;
-  var byType = {}, dates = {};
+
+  var byTypeDate = {};
   S.parsed.forEach(function (p) {
-    if (!byType[p.type]) byType[p.type] = [];
-    byType[p.type] = byType[p.type].concat(p.recs);
-    if (p.date) dates[p.type.split(':')[0]] = p.date;
+    if (!byTypeDate[p.type]) byTypeDate[p.type] = {};
+    var d = p.date || '';
+    byTypeDate[p.type][d] = (byTypeDate[p.type][d] || []).concat(p.recs);
   });
+
+  var byType = {}, dates = {}, snapMap = {};
+  Object.keys(byTypeDate).forEach(function (type) {
+    var buckets = byTypeDate[type];
+    var dts = Object.keys(buckets).filter(function (d) { return !!d; }).sort();
+    var latest = dts.length ? dts[dts.length - 1] : '';
+    byType[type] = (latest ? buckets[latest] : []).concat(buckets[''] || []);
+    if (latest) dates[type.split(':')[0]] = latest;
+    dts.forEach(function (d) {
+      if (d === latest) return;
+      var base = type.split(':')[0];
+      var key = base + '|' + d;
+      if (!snapMap[key]) snapMap[key] = { base: base, date: d, recs: [] };
+      snapMap[key].recs = snapMap[key].recs.concat(buckets[d]);
+    });
+  });
+
   var total = 0;
   Object.keys(byType).forEach(function (k) { total += byType[k].length; });
   toast('正在写入 ' + total + ' 条…');
@@ -1903,11 +1925,15 @@ async function commit() {
 
   var built = buildAll(allRecs);
 
+  var snapList = Object.keys(snapMap).map(function (k) { return snapMap[k]; });
+  for (var si = 0; si < snapList.length; si++) {
+    await saveSnapshot(snapList[si].base, snapList[si].date, snapList[si].recs);
+  }
   var baseArr = Object.keys(byType).map(function (k) { return k.split(':')[0]; })
     .filter(function (v, i, a) { return a.indexOf(v) === i; });
   for (var bi = 0; bi < baseArr.length; bi++) {
     var bs = baseArr[bi];
-    if (D.rec[bs] && D.rec[bs].length && D.dates[bs]) {
+    if (D.rec[bs] && D.rec[bs].length && D.dates[bs] && D.dates[bs] !== dates[bs]) {
       await saveSnapshot(bs, D.dates[bs], D.rec[bs]);
     }
   }
