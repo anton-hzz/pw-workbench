@@ -1600,7 +1600,7 @@ async function refreshSnapIdx() {
   });
   Object.keys(idx).forEach(function (k) {
     idx[k].sort(function (a, b) { return a.at - b.at; });
-    if (idx[k].length > 3) idx[k] = idx[k].slice(idx[k].length - 3);
+    if (idx[k].length > 4) idx[k] = idx[k].slice(idx[k].length - 4);
   });
   D.snapIdx = idx;
   await setMeta('snapIdx', idx);
@@ -1613,7 +1613,7 @@ async function trimSnaps() {
   var drops = [];
   Object.keys(byType).forEach(function (t) {
     var arr = byType[t].sort(function (a, b) { return a.at - b.at; });
-    if (arr.length > 3) drops = drops.concat(arr.slice(0, arr.length - 3));
+    if (arr.length > 4) drops = drops.concat(arr.slice(0, arr.length - 4));
   });
   if (!drops.length) return;
   await new Promise(function (res) {
@@ -1862,7 +1862,7 @@ function viewData() {
     if (payOld) h += '<div class="hint" style="color:#854F0B;margin:0">代发数据是旧版本，缺少「本月代发客户数」字段，重新导入代发表即可显示。</div>';
     h += '</div>';
   }
-  h += '<div class="blk"><h3><span>数据对比</span></h3><div class="hint" style="margin:0 0 10px">导入同类型的新数据时，会先把上一版存为历史版本，最多保留 3 个。</div>';
+  h += '<div class="blk"><h3><span>数据对比</span></h3><div class="hint" style="margin:0 0 10px">导入同类型的新数据时，会先把上一版存为历史版本，最多保留 4 个。</div>';
   ['tech', 'dep', 'loan', 'biz', 'risk', 'od', 'cov', 'pay'].forEach(function (t) {
     var idx = (D.snapIdx && D.snapIdx[t]) || [];
     var curN = (D.rec[t] || []).length;
