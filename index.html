@@ -487,6 +487,7 @@ function parsePayroll(rows) {
       branch: clean(pick(r, ['支行名称'])),
       acct: acct,
       amt: num(pick(r, ['本年累计代发金额'])),
+      monthAmt: num(pick(r, ['本月代发金额'])),
       monthCust: num(pick(r, ['本月代发客户数'])),
       peerAmt: num(pick(r, ['代发同业金额']))
     });
@@ -1867,20 +1868,21 @@ var CMP_DEF = {
   risk: { label: '高风险', sum: ['bal'], pick: ['reason'] },
   od: { label: '逾期不良', sum: ['bal'], pick: ['classify'] },
   cov: { label: '产品覆盖', sum: ['avgFin'], pick: ['prodCount', 'acctCount'] },
-  pay: { label: '代发', sum: ['amt', 'monthCust'], pick: [] }
+  pay: { label: '代发', sum: ['monthAmt', 'monthCust'], pick: [] }
 };
+var FIELD_UNIT = { monthCust: '人', prodCount: '个', acctCount: '个' };
 var FIELD_CN = {
   bal: '时点余额', avgY: '当年日均', settle: '年结算量', creditAmt: '授信总额', creditBal: '信贷余额',
   amt: '授信额度', newCredit: '活动期授信', curBal: '当前贷款余额', avgFin: '日均金融总量',
-  monthCust: '本月代发人数', mLevel: 'M等级', tLevel: 'T等级', scale: '规模', valid: '资质有效',
+  monthCust: '本月代发人数', monthAmt: '本月代发金额', mLevel: 'M等级', tLevel: 'T等级', scale: '规模', valid: '资质有效',
   loanFlag: '最新有贷户', yLoanFlag: '年初有贷户', credBranch: '授信网点', openBranch: '开户网点',
   classify: '五级分类', priority: '优先级', status: '状态', manager: '营销人员', reason: '纳入原因',
-  prodCount: '产品覆盖个数', acctCount: '账户个数'
+  prodCount: '产品覆盖个数', acctCount: '账户个数', monthAmt: '本月代发金额'
 };
 function aggRecs(recs, def) {
   var map = {};
   (recs || []).forEach(function (r) {
-    var k = r.key || r.custId || ('nm:' + (r.name || ''));
+    var k = r.custId || r.key || ('nm:' + (r.name || ''));
     if (!k || k === 'nm:') return;
     var o = map[k];
     if (!o) {
@@ -1974,12 +1976,15 @@ function verLabel(id) {
   }
   return id;
 }
+var FIELD_UNIT = { monthCust: '人', prodCount: '个', acctCount: '个' };
 function cmpDiffHtml(d) {
   var cn = FIELD_CN[d.f] || d.f;
   if (d.d !== undefined) {
     var sign = d.d > 0 ? '+' : '';
     var col = d.d > 0 ? '#3B6D11' : '#A32D2D';
-    return esc(cn) + ' <span style="color:' + col + '">' + sign + fmtY(d.d) + '</span>';
+    var u = FIELD_UNIT[d.f];
+    var txt = u ? (sign + Math.round(d.d) + ' ' + u) : (sign + fmtY(d.d));
+    return esc(cn) + ' <span style="color:' + col + '">' + txt + '</span>';
   }
   var a = d.from === '' ? '—' : d.from;
   var b = d.to === '' ? '—' : d.to;
