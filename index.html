@@ -869,6 +869,7 @@ async function loadAll() {
   D.acts.forEach(function (a) { D.actMap[a.loanId] = a; });
   D.dates = (await getMeta('dates')) || {};
   D.snapIdx = (await getMeta('snapIdx')) || {};
+  await migrateSnaps();
   D.acctIdx = {};
   recs.forEach(function (r) {
     if ((r.type === 'dep' || r.type === 'pay') && r.acct) {
@@ -1787,33 +1788,57 @@ function viewBizDetail() {
 /* ---------- 快照 ---------- */
 async function refreshSnapIdx() {
   var allS = await all('snaps');
-  var idx = {};
-  allS.forEach(function (x) {
-    if (!idx[x.type]) idx[x.type] = [];
-    idx[x.type].push({ id: x.id, date: x.date, n: x.n, at: x.at });
-  });
-  Object.keys(idx).forEach(function (k) {
-    idx[k].sort(function (a, b) { return a.at - b.at; });
-    if (idx[k].length > 4) idx[k] = idx[k].slice(idx[k].length - 4);
-  });
-  D.snapIdx = idx;
-  await setMeta('snapIdx', idx);
-  await trimSnaps();
-}
-async function trimSnaps() {
-  var allS = await all('snaps');
   var byType = {};
   allS.forEach(function (x) { (byType[x.type] = byType[x.type] || []).push(x); });
   var drops = [];
+  var idx = {};
   Object.keys(byType).forEach(function (t) {
-    var arr = byType[t].sort(function (a, b) { return a.at - b.at; });
-    if (arr.length > 4) drops = drops.concat(arr.slice(0, arr.length - 4));
+    var arr = byType[t].sort(function (a, b) {
+      var da = a.date || '', db = b.date || '';
+      return da < db ? -1 : (da > db ? 1 : 0);
+    });
+    if (arr.length > 4) {
+      drops = drops.concat(arr.slice(0, arr.length - 4));
+      arr = arr.slice(arr.length - 4);
+    }
+    idx[t] = arr.map(function (x) { return { id: x.id, date: x.date, n: x.n, at: x.at }; });
   });
-  if (!drops.length) return;
-  await new Promise(function (res) {
-    var tx = D.db.transaction('snaps', 'readwrite');
-    drops.forEach(function (x) { tx.objectStore('snaps').delete(x.id); });
-    tx.oncomplete = res;
+  if (drops.length) {
+    await new Promise(function (res) {
+      var tx = D.db.transaction('snaps', 'readwrite');
+      drops.forEach(function (x) { tx.objectStore('snaps').delete(x.id); });
+      tx.oncomplete = res;
+    });
+  }
+  D.snapIdx = idx;
+  await setMeta('snapIdx', idx);
+}
+async function migrateSnaps() {
+  var done = await getMeta('snapsMigrated');
+  if (done) return;
+  var allS = await all('snaps');
+  var year = new Date().getFullYear();
+  for (var i = 0; i < allS.length; i++) {
+    var x = allS[i];
+    if (!/^\d{2}-\d{2}$/.test(x.date || '')) continue;
+    var nd = year + '-' + x.date;
+    var nid = x.type + '|' + nd;
+    await (function (item) {
+      return new Promise(function (res) {
+        var t = D.db.transaction('snaps', 'readwrite');
+        t.objectStore('snaps').delete(item.id);
+        t.objectStore('snaps').put({ id: nid, type: item.type, date: nd, n: item.n, recs: item.recs, at: item.at });
+        t.oncomplete = res;
+      });
+    })(x);
+  }
+  await setMeta('snapsMigrated', 1);
+  await refreshSnapIdx();
+}
+function validSnapIds() {
+  return new Promise(function (res) {
+    var r = D.db.transaction('snaps', 'readonly').objectStore('snaps').getAllKeys();
+    r.onsuccess = function () { res(r.result || []); };
   });
 }
 async function saveSnapshot(type, date, recs) {
@@ -1917,22 +1942,23 @@ async function loadCmp() {
 async function openCompare(type) {
   S.cmpType = type;
   S.cmpScope = 'all';
+  var ids = await validSnapIds();
   var idx = (D.snapIdx && D.snapIdx[type]) || [];
-  var vers = idx.map(function (x) { return { id: x.id, date: x.date, n: x.n }; });
-  vers.push({ id: 'cur', date: D.dates[type] || '当前', n: (D.rec[type] || []).length });
-  S.cmpVers = vers;
-  var firstDate = '';
-  vers.forEach(function (v) {
-    if (!firstDate || v.date < firstDate) firstDate = v.date;
+  idx = idx.filter(function (x) { return ids.indexOf(x.id) >= 0; });
+  var curDate = D.dates[type] || '当前';
+  var vers = [{ id: 'cur', date: curDate, n: (D.rec[type] || []).length }];
+  idx.forEach(function (x) {
+    if (x.date === curDate) return;
+    vers.push({ id: x.id, date: x.date, n: x.n });
   });
+  vers.sort(function (a, b) {
+    var da = a.date || '', db = b.date || '';
+    return da < db ? -1 : (da > db ? 1 : 0);
+  });
+  S.cmpVers = vers;
   S.cmpA = 'cur';
   for (var i = 0; i < vers.length; i++) {
-    if (vers[i].date === firstDate) { S.cmpA = vers[i].id; break; }
-  }
-  if (S.cmpA === 'cur' && vers.length > 1) {
-    for (var j = 0; j < vers.length; j++) {
-      if (vers[j].id !== 'cur') { S.cmpA = vers[j].id; break; }
-    }
+    if (vers[i].id !== 'cur') { S.cmpA = vers[i].id; break; }
   }
   S.cmpB = 'cur';
   D.cmpResult = null;
@@ -2105,6 +2131,17 @@ async function commit() {
     });
   });
 
+  Object.keys(byType).forEach(function (k) {
+    var base = k.split(':')[0];
+    if (D.dates[base] && dates[base] && dates[base] < D.dates[base]) {
+      var key = base + '|' + dates[base];
+      if (!snapMap[key]) snapMap[key] = { base: base, date: dates[base], recs: [] };
+      snapMap[key].recs = snapMap[key].recs.concat(byType[k]);
+      delete byType[k];
+      delete dates[base];
+    }
+  });
+
   var total = 0;
   Object.keys(byType).forEach(function (k) { total += byType[k].length; });
   toast('正在写入 ' + total + ' 条…');
@@ -2170,6 +2207,7 @@ async function markLoan(loanId, type){
     t.oncomplete = res;
   });
   await refreshActs();
+  await migrateSnaps();
   render();
   toast(type === 'renew' ? '已标记续贷，不再提醒' : (type === 'paid' ? '已标记还款，不再提醒' : '已标记帮扶，不再提醒'));
 }
