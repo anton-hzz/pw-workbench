@@ -1880,8 +1880,8 @@ var FIELD_CN = {
 function aggRecs(recs, def) {
   var map = {};
   (recs || []).forEach(function (r) {
-    var k = r.key;
-    if (!k) return;
+    var k = r.key || r.custId || ('nm:' + (r.name || ''));
+    if (!k || k === 'nm:') return;
     var o = map[k];
     if (!o) {
       o = map[k] = { key: k, name: r.name, branch: r.branch || r.openBranch || r.credBranch || '', n: 0, tags: r.tags || [] };
@@ -1938,6 +1938,8 @@ async function loadCmp() {
   D.cmpResult = compareType(t, a, b, S.cmpScope);
   D.cmpNA = Object.keys(aggRecs(a, CMP_DEF[t])).length;
   D.cmpNB = Object.keys(aggRecs(b, CMP_DEF[t])).length;
+  D.cmpRecA = a.length;
+  D.cmpRecB = b.length;
 }
 async function openCompare(type) {
   S.cmpType = type;
@@ -1995,6 +1997,8 @@ function viewCompare() {
     h += '<div class="chip' + (S.cmpScope === o[0] ? ' on' : '') + '" data-act="cmpscope" data-v="' + o[0] + '">' + o[1] + '</div>';
   });
   h += '</div>';
+  h += '<div class="hint" style="margin:-3px 0 8px;font-size:10.5px">基准版本 ' + (D.cmpRecA || 0) + ' 条记录 / ' + (D.cmpNA || 0) + ' 户 · 对比版本 ' + (D.cmpRecB || 0) + ' 条记录 / ' + (D.cmpNB || 0) + ' 户</div>';
+  if (!D.cmpRecA) h += '<div class="blk" style="border:1px solid #f0d5a8;background:#fffdf7"><div class="hint" style="color:#854F0B;margin:0">基准版本读不到数据，换一个版本试试；如果每个版本都是 0，重新导入对应日期的文件。</div></div>';
   if (!D.cmpResult) return h + '<div class="empty">正在加载对比数据…</div>';
   var r = D.cmpResult;
   h += '<div class="grid6" style="margin:8px 0 4px">';
