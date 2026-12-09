@@ -1395,7 +1395,7 @@ function viewHome() {
 }
 
 function actBtns(r) {
-  return '<div class="actbtns"><button data-act="mark" data-loan="' + esc(r.id) + '" data-t="renew">已续贷</button><button class="h" data-act="mark" data-loan="' + esc(r.id) + '" data-t="help">已帮扶</button></div>';
+  return '<div class="actbtns"><button data-act="mark" data-loan="' + esc(r.id) + '" data-t="renew">已续贷</button><button class="h" data-act="mark" data-loan="' + esc(r.id) + '" data-t="help">已帮扶</button><button class="h" data-act="mark" data-loan="' + esc(r.id) + '" data-t="paid">已还款</button></div>';
 }
 function loanItemHtml(r) {
   var n = daysTo(r.end);
@@ -1483,7 +1483,8 @@ function viewCustomers() {
     h += '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px"><div style="font-size:11px;color:#8a8f99;width:40px;flex-shrink:0">地址</div><input class="search" id="addr" style="padding:6px 10px;font-size:12px;flex:1;min-width:0" placeholder="如 香洲区 / 横琴" value="' + esc(S.adv.techAddrInput) + '" enterkeyhint="search"><button class="btn-inline" data-act="doapply" style="padding:6px 11px;font-size:12px">确定</button></div>';
     h += '<div class="hint" style="margin:0 0 9px 38px;font-size:10.5px">按地址或区县模糊匹配，仅科技名单内企业有地址</div>';
     if (S.adv.org) h += '<div class="hint" style="margin:-4px 0 8px 46px;font-size:10.5px;color:#185FA5">已自动切到「全珠海」范围</div>';
-    h += '<button class="btn ghost sm" style="margin:2px 0 10px" data-act="savecard">保存为看板卡片</button>';
+    h += '<button class="btn ghost sm" style="margin:2px 0 6px" data-act="savecard">保存为看板卡片</button>';
+    h += '<button class="btn ghost sm" style="margin:0 0 10px" data-act="exportflt">导出筛选名单</button>';
     h += '</div>';
   }
   h += '<div class="sec" style="margin-top:0"><span>' + list.length + ' 户</span><span class="more">' + (S.kw ? '搜索「' + esc(S.kw) + '」' : '') + '</span></div>';
@@ -1665,7 +1666,7 @@ function viewCustomer() {
       if (r.over) h += '<div class="a2">逾期 ' + r.over + ' 天 · 客户经理 ' + esc(r.mgr || '—') + '</div>';
       var mk = D.actMap && D.actMap[r.id];
       if (mk) {
-        h += '<div class="a2"><span class="mk">' + (mk.type === 'renew' ? '已续贷' : '已帮扶') + ' ' + esc(mk.date) + '</span><button data-act="unmark" data-loan="' + esc(r.id) + '" style="font-size:10.5px;border:none;background:none;color:#185FA5;padding:0 0 0 6px;font-family:inherit;cursor:pointer">取消标记</button></div>';
+        h += '<div class="a2"><span class="mk">' + (mk.type === 'renew' ? '已续贷' : (mk.type === 'paid' ? '已还款' : '已帮扶')) + ' ' + esc(mk.date) + '</span><button data-act="unmark" data-loan="' + esc(r.id) + '" style="font-size:10.5px;border:none;background:none;color:#185FA5;padding:0 0 0 6px;font-family:inherit;cursor:pointer">取消标记</button></div>';
       } else if (r.bal > 0) {
         h += actBtns(r);
       }
@@ -2170,7 +2171,7 @@ async function markLoan(loanId, type){
   });
   await refreshActs();
   render();
-  toast(type === 'renew' ? '已标记续贷，不再提醒' : '已标记帮扶，不再提醒');
+  toast(type === 'renew' ? '已标记续贷，不再提醒' : (type === 'paid' ? '已标记还款，不再提醒' : '已标记帮扶，不再提醒'));
 }
 async function unmark(loanId){
   await new Promise(function (res) {
@@ -2323,6 +2324,99 @@ function importBackup(file) {
   fr.readAsText(file);
 }
 
+/* ---------- 导出筛选名单 ---------- */
+function csvCell(v) {
+  var x = (v === null || v === undefined) ? '' : String(v);
+  if (/[",\n\r]/.test(x)) x = '"' + x.replace(/"/g, '""') + '"';
+  return x;
+}
+function advSummary() {
+  var parts = [];
+  ADV_DIMS.forEach(function (d) {
+    var k = d[0], v = S.adv[k];
+    if (d[3]) {
+      var arr = v || [];
+      if (arr.length) {
+        var names = arr.map(function (x) {
+          var o = d[2].filter(function (y) { return y[0] === x; })[0];
+          return o ? o[1] : x;
+        });
+        parts.push(d[1] + names.join('+'));
+      }
+    } else if (v) {
+      var o2 = d[2].filter(function (y) { return y[0] === v; })[0];
+      if (o2) parts.push(d[1] + o2[1]);
+    }
+  });
+  if (S.adv.techAddr) parts.push('地址 ' + S.adv.techAddr);
+  if (S.kw) parts.push('搜索 ' + S.kw);
+  return parts.length ? parts.join(' / ') : '全部客户';
+}
+function scopeName() {
+  return S.scope === 'hq' ? '横琴分营' : (S.scope === 'hqall' ? '横琴全辖' : '全珠海');
+}
+function exportFiltered() {
+  var list = D.cust.filter(scopeCust);
+  if (S.starOnly) list = list.filter(function (c) { return D.stars && D.stars[c.key]; });
+  if (S.grpFilter) list = list.filter(function (c) { return recOf(c, 'grp').some(function (r) { return r.group === S.grpFilter; }); });
+  if (advCount()) list = list.filter(matchCust);
+  if (S.kw) list = list.filter(function (c) { return matchKw(c, S.kw); });
+  if (!list.length) { toast('当前没有符合条件的客户'); return; }
+
+  var head = ['客户名称', '客户编号', '存款账号', '存款时点余额', '当年日均', '上年日均', '年结算量', '账户数',
+    '科技资质', '分行M等级', '总行T等级', '认定状态', '企业规模', '行业', '地址',
+    '最新有贷户', '年初有贷户', '授信总额', '信贷余额', '授信网点', '开户网点',
+    '产品覆盖数', '日均金融总量', '代发金额', '本月代发人数',
+    '贷款笔数', '贷款余额', '五级分类', '风险提示', '商机活动'];
+
+  var lines = [];
+  lines.push('筛选条件：' + advSummary() + '（' + scopeName() + '，共 ' + list.length + ' 户）');
+  lines.push('');
+  lines.push(head.join(','));
+
+  list.forEach(function (c) {
+    var depRecs = recOf(c, 'dep').filter(function (r) { return inScope(r.branch, S.scope); });
+    var d = custDep(c);
+    var tech = techOf(c);
+    var cov = recOf(c, 'cov')[0];
+    var pay = recOf(c, 'pay').filter(function (r) { return inScope(r.branch, S.scope); });
+    var ls = recOf(c, 'loan').filter(function (r) { return inScope(r.branch, S.scope); });
+    var rs = recOf(c, 'risk').filter(function (r) { return inScope(r.branch, S.scope); });
+    var os2 = recOf(c, 'od').filter(function (r) { return inScope(r.branch, S.scope); });
+    var bs = recOf(c, 'biz').filter(function (r) { return inScope(r.branch, S.scope); });
+    var classSet = {};
+    ls.forEach(function (r) { if (r.classify) classSet[r.classify] = 1; });
+    var riskTxt = [rs.length ? '高风险' : '', os2.length ? '逾期不良' : ''].filter(Boolean).join('/');
+    var bizTxt = bs.map(function (r) { return r.activity || ''; }).filter(Boolean).join('；');
+    var row = [
+      c.name, c.custId, depRecs.map(function (r) { return r.acct; }).join('；'),
+      Math.round(d.bal), Math.round(d.avg), Math.round(d.lastYear), Math.round(d.settle), depRecs.length,
+      tech ? tech.tags.join('、') : '', tech ? tech.mLevel : '', tech ? tech.tLevel : '',
+      tech ? tech.status : '', tech ? tech.scale : '', tech ? (tech.ind1 + (tech.ind2 ? '/' + tech.ind2 : '')) : '',
+      tech ? tech.addr : '', tech ? tech.loanFlag : '', tech ? tech.yLoanFlag : '',
+      tech ? Math.round(tech.creditAmt || 0) : '', tech ? Math.round(tech.creditBal || 0) : '',
+      tech ? tech.credBranch : '', tech ? tech.openBranch : '',
+      cov ? cov.prodCount : '', cov ? Math.round(cov.avgFin || 0) : '',
+      Math.round(sum(pay, function (r) { return r.amt; })),
+      sum(pay, function (r) { return r.monthCust || 0; }),
+      ls.length, Math.round(sum(ls, function (r) { return r.bal; })),
+      Object.keys(classSet).join('/'), riskTxt, bizTxt
+    ];
+    lines.push(row.map(csvCell).join(','));
+  });
+
+  var csv = '\ufeff' + lines.join('\r\n');
+  var sumTxt = advSummary().replace(/[\/\\:*?"<>|]/g, ' ').slice(0, 40);
+  var fname = '筛选名单_' + sumTxt + '_' + today() + '.csv';
+  var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fname;
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 8000);
+  toast('已导出 ' + list.length + ' 户');
+}
+
 /* ---------- 走访 ---------- */
 function openVisitSheet() {
   S.pickerType = '';
@@ -2459,6 +2553,7 @@ document.getElementById('view').addEventListener('click', function (e) {
   if (act === 'editmemo') { openMemoSheet(); return; }
   if (act === 'clrfilter') { S.starOnly = false; S.grpFilter = ''; render(); return; }
   if (act === 'savecard') { openSaveCard(); return; }
+  if (act === 'exportflt') { exportFiltered(); return; }
   if (act === 'cardedit') { S.cardEdit = !S.cardEdit; render(); return; }
   if (act === 'opencard') {
     var cc = null;
